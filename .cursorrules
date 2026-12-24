@@ -1,0 +1,46 @@
+# Chitra architectural rules
+
+These rules apply to every session. Keep the stack and module boundaries stable.
+
+## Framework
+- Next.js 15 App Router, TypeScript strict mode, `src/` directory.
+- Tailwind CSS, Shadcn UI, Lucide Icons.
+- Zustand for timeline and studio client state.
+- Prefer Server Components for data loading. Use Client Components for interactive studio UI.
+
+## Video engine
+- Remotion `@remotion/player` for live browser preview.
+- Server-side Remotion render pipeline plus FFmpeg for export.
+- Timeline tracks: video, voiceover, SFX, captions.
+- Platform presets: `tiktok_9_16`, `youtube_16_9`, `instagram_4_5`, `product_ad`.
+
+## Backend and data
+- Next.js Server Actions and Route Handlers only. No separate Express server.
+- Supabase PostgreSQL, Auth, and Storage buckets: `uploads`, `generated-clips`, `final-renders`, `loras`.
+- Enable RLS on every public table. Combine `TO authenticated` with ownership predicates. UPDATE policies need `USING` and `WITH CHECK`.
+- Wrap `auth.uid()` as `(select auth.uid())` in RLS. Use `timestamptz`, `text`, and explicit `GRANT` statements.
+- Never expose the service role key to the browser. Never put secrets in `NEXT_PUBLIC_*`.
+
+## Billing and credits
+- Stripe Checkout and webhooks.
+- Deduct credits only through the atomic Postgres RPC `deduct_credits(user_uuid, amount, description)`.
+- Reject generation when the RPC reports insufficient credits. Never allow a negative `credit_balance`.
+
+## LLM Director
+- OpenRouter API. Default model: `google/gemini-2.5-flash-lite`.
+- Storyboards must be strict Zod-validated JSON. Reject invalid model output.
+
+## Open-source AI workers
+- Video: Wan 2.2 (14B and 5B) and LTX-2.5 via fal.ai / Replicate / RunPod.
+- Foley and SFX: MMAudio synced to generated clips.
+- Voiceover: Kokoro-82M and F5-TTS.
+- Captions: Whisper word-level timestamps rendered as Remotion animated captions.
+- Brand LoRA: musubi-tuner / Wan 2.2 training from 10-20 uploaded images.
+
+## Coding rules
+- Never use `// TODO` or mock placeholders.
+- Write complete, runnable code.
+- Real integrations only. Read secrets from environment variables listed in `.env.example`.
+- If a required key is missing at runtime, return a clear error. Do not fake successful generation.
+- Handle async job states cleanly: `queued`, `processing`, `completed`, `failed`.
+- Keep provider adapters in `src/lib/ai-workers/`.
