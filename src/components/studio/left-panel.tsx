@@ -12,6 +12,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { VisualDnaPanel } from "@/components/studio/VisualDnaPanel";
 import { PLATFORM_SPECS } from "@/lib/platforms";
 import { PLATFORM_PRESETS, TTS_MODELS, VIDEO_MODELS } from "@/lib/types";
 import { useTimelineStore } from "@/stores/timeline-store";
@@ -32,6 +34,7 @@ export function LeftPanel({ preview }: { preview: boolean }) {
   const setLoraId = useTimelineStore((state) => state.setLoraId);
   const setProductImageUrl = useTimelineStore((state) => state.setProductImageUrl);
   const setScenes = useTimelineStore((state) => state.setScenes);
+  const resolution = useTimelineStore((state) => state.resolution);
   const [busy, setBusy] = useState(false);
   const [loraName, setLoraName] = useState("Brand LoRA");
   const [triggerWord, setTriggerWord] = useState("chitra_brand");
@@ -49,6 +52,7 @@ export function LeftPanel({ preview }: { preview: boolean }) {
         tts_model: ttsModel,
         lora_id: loraId,
         product_image_url: productImageUrl,
+        default_resolution: resolution,
       }),
     });
   }
@@ -78,9 +82,13 @@ export function LeftPanel({ preview }: { preview: boolean }) {
       const payload = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(payload.error ?? "Director failed");
       const refreshed = await fetch(`/api/projects/${project.id}`);
-      const data = (await refreshed.json()) as { scenes: typeof project extends never ? never : import("@/lib/types").Scene[] };
+      const data = (await refreshed.json()) as {
+        scenes: import("@/lib/types").Scene[];
+        visualDna?: import("@/lib/types").VisualDnaAsset[];
+      };
       if (!refreshed.ok) throw new Error("Failed to reload scenes");
       setScenes(data.scenes);
+      if (data.visualDna) useTimelineStore.getState().setVisualDna(data.visualDna);
       toast.success("Storyboard ready");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Director failed");
@@ -145,6 +153,15 @@ export function LeftPanel({ preview }: { preview: boolean }) {
 
   return (
     <aside className="flex h-full flex-col gap-4 overflow-y-auto border-r border-white/10 bg-zinc-950 p-4">
+      <Tabs defaultValue="director" className="gap-4">
+        <TabsList className="w-full">
+          <TabsTrigger value="director">AI Director</TabsTrigger>
+          <TabsTrigger value="dna">Visual DNA</TabsTrigger>
+        </TabsList>
+        <TabsContent value="dna">
+          <VisualDnaPanel preview={preview} />
+        </TabsContent>
+        <TabsContent value="director" className="flex flex-col gap-4">
       <div>
         <p className="text-xs uppercase tracking-[0.2em] text-amber-300">AI Director</p>
         <h2 className="text-lg font-semibold">Brief</h2>
@@ -252,6 +269,8 @@ export function LeftPanel({ preview }: { preview: boolean }) {
           Dispatch Wan 2.2 trainer
         </Button>
       </div>
+        </TabsContent>
+      </Tabs>
     </aside>
   );
 }

@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { StudioApp } from "@/components/studio/studio-app";
 import { hasSupabasePublicConfig } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
-import type { Project, Scene, TrainedLora } from "@/lib/types";
+import type { Project, Scene, TrainedLora, VisualDnaAsset } from "@/lib/types";
 
 const PREVIEW_PROJECT: Project = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -14,6 +14,7 @@ const PREVIEW_PROJECT: Project = {
   lora_id: null,
   video_model: "wan-2.2-14b",
   tts_model: "kokoro",
+  default_resolution: "480p",
   status: "queued",
   export_url: null,
   export_status: null,
@@ -37,6 +38,7 @@ const PREVIEW_SCENES: Scene[] = [
     voiceover_script: "Start the morning with a mug that feels handmade.",
     sfx_cue: "soft pour and ceramic clink",
     video_url: null,
+    draft_video_url: null,
     audio_url: null,
     voiceover_url: null,
     caption_words: [
@@ -45,6 +47,9 @@ const PREVIEW_SCENES: Scene[] = [
       { word: "morning", start: 0.6, end: 1.1 },
     ],
     video_model: "wan-2.2-14b",
+    character_ids: [],
+    location_id: null,
+    resolution: "480p",
     status: "queued",
     video_status: "queued",
     sfx_status: "queued",
@@ -68,6 +73,7 @@ export default async function StudioPage({
         project={PREVIEW_PROJECT}
         scenes={PREVIEW_SCENES}
         loras={[]}
+        visualDna={[]}
         creditBalance={0}
       />
     );
@@ -101,6 +107,12 @@ export default async function StudioPage({
     .from("trained_loras")
     .select("*")
     .eq("user_id", userId);
+  const { data: visualDna } = await supabase
+    .from("visual_dna_assets")
+    .select("*")
+    .eq("project_id", projectId)
+    .eq("user_id", userId)
+    .order("created_at", { ascending: true });
   const { data: profile } = await supabase
     .from("profiles")
     .select("credit_balance")
@@ -113,6 +125,7 @@ export default async function StudioPage({
       project={project as Project}
       scenes={(scenes ?? []) as Scene[]}
       loras={(loras ?? []) as TrainedLora[]}
+      visualDna={(visualDna ?? []) as VisualDnaAsset[]}
       creditBalance={Number(profile?.credit_balance ?? 0)}
     />
   );

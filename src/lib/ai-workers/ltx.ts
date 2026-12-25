@@ -29,6 +29,7 @@ export async function submitLtxVideo(input: {
   platform: PlatformPreset;
   cameraMotion: string;
   productImageUrl?: string | null;
+  resolution?: "480p" | "1080p";
 }): Promise<{ provider: string; modelId: string; requestId: string }> {
   const provider = getVideoProvider();
   const spec = getPlatformSpec(input.platform);
@@ -37,7 +38,7 @@ export async function submitLtxVideo(input: {
   const payload: Record<string, unknown> = {
     prompt: `${input.prompt}. Camera motion: ${input.cameraMotion}.`,
     duration: durationEnum(input.durationSec),
-    resolution: "1080p",
+    resolution: input.resolution === "480p" ? "720p" : "1080p",
     aspect_ratio: aspect,
     fps: 25,
     generate_audio: false,

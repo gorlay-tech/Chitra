@@ -39,6 +39,14 @@ begin
       'render'
     );
   end if;
+
+  if not exists (select 1 from pg_type where typname = 'visual_dna_type') then
+    create type public.visual_dna_type as enum ('character', 'location', 'product');
+  end if;
+
+  if not exists (select 1 from pg_type where typname = 'scene_resolution') then
+    create type public.scene_resolution as enum ('480p', '1080p');
+  end if;
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -66,6 +74,7 @@ create table if not exists public.projects (
   lora_id uuid,
   video_model text not null default 'wan-2.2-14b',
   tts_model text not null default 'kokoro',
+  default_resolution public.scene_resolution not null default '480p',
   status public.job_status not null default 'queued',
   export_url text,
   export_status public.job_status,
@@ -121,8 +130,32 @@ create table if not exists public.scenes (
   error_message text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  character_ids uuid[] not null default '{}'::uuid[],
+  location_id uuid,
+  resolution public.scene_resolution not null default '480p',
+  draft_video_url text,
   unique (project_id, scene_index)
 );
+
+create table if not exists public.visual_dna_assets (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  project_id uuid not null references public.projects (id) on delete cascade,
+  name text not null,
+  type public.visual_dna_type not null,
+  reference_image_url text,
+  visual_prompt_anchors text not null default '',
+  voice_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.scenes
+  drop constraint if exists scenes_location_id_fkey;
+
+alter table public.scenes
+  add constraint scenes_location_id_fkey
+  foreign key (location_id) references public.visual_dna_assets (id) on delete set null;
 
 create table if not exists public.credit_transactions (
   id uuid primary key default gen_random_uuid(),
@@ -175,6 +208,15 @@ create index if not exists scenes_project_id_idx
 create index if not exists scenes_user_id_idx
   on public.scenes (user_id);
 
+create index if not exists scenes_location_id_idx
+  on public.scenes (location_id);
+
+create index if not exists visual_dna_assets_user_id_idx
+  on public.visual_dna_assets (user_id);
+
+create index if not exists visual_dna_assets_project_id_idx
+  on public.visual_dna_assets (project_id);
+
 create index if not exists credit_transactions_user_id_idx
   on public.credit_transactions (user_id, created_at desc);
 
@@ -200,6 +242,7 @@ create index if not exists generation_jobs_status_idx
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
+set search_path = ''
 as $$
 begin
   new.updated_at = now();
@@ -230,6 +273,11 @@ for each row execute function public.set_updated_at();
 drop trigger if exists generation_jobs_set_updated_at on public.generation_jobs;
 create trigger generation_jobs_set_updated_at
 before update on public.generation_jobs
+for each row execute function public.set_updated_at();
+
+drop trigger if exists visual_dna_assets_set_updated_at on public.visual_dna_assets;
+create trigger visual_dna_assets_set_updated_at
+before update on public.visual_dna_assets
 for each row execute function public.set_updated_at();
 
 -- ---------------------------------------------------------------------------
@@ -404,6 +452,7 @@ grant select, insert, update, delete on public.scenes to authenticated;
 grant select, insert, update, delete on public.trained_loras to authenticated;
 grant select on public.credit_transactions to authenticated;
 grant select on public.generation_jobs to authenticated;
+grant select, insert, update, delete on public.visual_dna_assets to authenticated;
 
 grant select, insert, update, delete on public.profiles to service_role;
 grant select, insert, update, delete on public.projects to service_role;
@@ -411,6 +460,7 @@ grant select, insert, update, delete on public.scenes to service_role;
 grant select, insert, update, delete on public.trained_loras to service_role;
 grant select, insert, update, delete on public.credit_transactions to service_role;
 grant select, insert, update, delete on public.generation_jobs to service_role;
+grant select, insert, update, delete on public.visual_dna_assets to service_role;
 
 alter table public.profiles enable row level security;
 alter table public.projects enable row level security;
@@ -418,6 +468,7 @@ alter table public.scenes enable row level security;
 alter table public.trained_loras enable row level security;
 alter table public.credit_transactions enable row level security;
 alter table public.generation_jobs enable row level security;
+alter table public.visual_dna_assets enable row level security;
 
 alter table public.profiles force row level security;
 alter table public.projects force row level security;
@@ -425,6 +476,7 @@ alter table public.scenes force row level security;
 alter table public.trained_loras force row level security;
 alter table public.credit_transactions force row level security;
 alter table public.generation_jobs force row level security;
+alter table public.visual_dna_assets force row level security;
 
 drop policy if exists profiles_select_own on public.profiles;
 create policy profiles_select_own
@@ -542,6 +594,35 @@ drop policy if exists generation_jobs_select_own on public.generation_jobs;
 create policy generation_jobs_select_own
 on public.generation_jobs
 for select
+to authenticated
+using ((select auth.uid()) = user_id);
+
+drop policy if exists visual_dna_assets_select_own on public.visual_dna_assets;
+create policy visual_dna_assets_select_own
+on public.visual_dna_assets
+for select
+to authenticated
+using ((select auth.uid()) = user_id);
+
+drop policy if exists visual_dna_assets_insert_own on public.visual_dna_assets;
+create policy visual_dna_assets_insert_own
+on public.visual_dna_assets
+for insert
+to authenticated
+with check ((select auth.uid()) = user_id);
+
+drop policy if exists visual_dna_assets_update_own on public.visual_dna_assets;
+create policy visual_dna_assets_update_own
+on public.visual_dna_assets
+for update
+to authenticated
+using ((select auth.uid()) = user_id)
+with check ((select auth.uid()) = user_id);
+
+drop policy if exists visual_dna_assets_delete_own on public.visual_dna_assets;
+create policy visual_dna_assets_delete_own
+on public.visual_dna_assets
+for delete
 to authenticated
 using ((select auth.uid()) = user_id);
 
@@ -687,6 +768,12 @@ begin
 
   begin
     alter publication supabase_realtime add table public.trained_loras;
+  exception
+    when duplicate_object then null;
+  end;
+
+  begin
+    alter publication supabase_realtime add table public.visual_dna_assets;
   exception
     when duplicate_object then null;
   end;

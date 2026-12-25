@@ -19,4 +19,7 @@ export {
   mapReplicateStatus,
 } from "@/lib/ai-workers/replicate";
 export { getRunPodJob, mapRunPodStatus } from "@/lib/ai-workers/runpod";
-export { getVideoProvider } from "@/lib/ai-workers/provider";
+export { getVideoProvider, requireVideoProviderConfig } from "@/lib/ai-workers/provider";
+export { generateDnaReferenceImage } from "@/lib/ai-workers/flux";
+export { submitSeedanceReferenceVideo } from "@/lib/ai-workers/seedance";
+export { submitVideoUpscale } from "@/lib/ai-workers/upscale";

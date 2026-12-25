@@ -1,8 +1,21 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getCreditsPerVideoSecond } from "@/lib/env";
+import { getDraftCreditsPerSecond, getFinalCreditsPerSecond } from "@/lib/env";
+import type { SceneResolution } from "@/lib/types";
 
-export function creditsForDuration(durationSec: number): number {
-  return Math.ceil(durationSec * getCreditsPerVideoSecond() * 100) / 100;
+export function creditsPerSecond(resolution: SceneResolution): number {
+  return resolution === "1080p" ? getFinalCreditsPerSecond() : getDraftCreditsPerSecond();
+}
+
+export function creditsForDuration(
+  durationSec: number,
+  resolution: SceneResolution = "480p",
+): number {
+  return Math.ceil(durationSec * creditsPerSecond(resolution) * 100) / 100;
+}
+
+export function upgradeCreditsForDuration(durationSec: number): number {
+  const difference = getFinalCreditsPerSecond() - getDraftCreditsPerSecond();
+  return Math.ceil(durationSec * Math.max(difference, 0) * 100) / 100;
 }
 
 export async function deductCredits(

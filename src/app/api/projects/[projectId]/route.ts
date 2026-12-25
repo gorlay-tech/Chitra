@@ -11,6 +11,7 @@ const patchSchema = z.object({
   lora_id: z.string().uuid().nullable().optional(),
   video_model: z.enum(VIDEO_MODELS).optional(),
   tts_model: z.enum(TTS_MODELS).optional(),
+  default_resolution: z.enum(["480p", "1080p"]).optional(),
 });
 
 export async function GET(
@@ -40,6 +41,12 @@ export async function GET(
       .select("*")
       .eq("user_id", userId)
       .order("created_at", { ascending: false });
+    const { data: visualDna } = await supabase
+      .from("visual_dna_assets")
+      .select("*")
+      .eq("project_id", projectId)
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true });
     const { data: profile } = await supabase
       .from("profiles")
       .select("credit_balance")
@@ -50,6 +57,7 @@ export async function GET(
       project,
       scenes: scenes ?? [],
       loras: loras ?? [],
+      visualDna: visualDna ?? [],
       creditBalance: Number(profile?.credit_balance ?? 0),
     });
   } catch (error) {

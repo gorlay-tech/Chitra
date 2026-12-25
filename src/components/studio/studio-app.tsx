@@ -19,7 +19,7 @@ const PreviewPlayer = dynamic(
 );
 import { createClient } from "@/lib/supabase/client";
 import { hasBrowserSupabase } from "@/lib/browser-env";
-import type { Project, Scene, TrainedLora } from "@/lib/types";
+import type { Project, Scene, TrainedLora, VisualDnaAsset } from "@/lib/types";
 import { useTimelineStore } from "@/stores/timeline-store";
 
 export function StudioApp({
@@ -27,20 +27,22 @@ export function StudioApp({
   project,
   scenes,
   loras,
+  visualDna,
   creditBalance,
 }: {
   preview: boolean;
   project: Project;
   scenes: Scene[];
   loras: TrainedLora[];
+  visualDna: VisualDnaAsset[];
   creditBalance: number;
 }) {
   const hydrate = useTimelineStore((state) => state.hydrate);
   const upsertScene = useTimelineStore((state) => state.upsertScene);
 
   useEffect(() => {
-    hydrate({ project, scenes, loras, creditBalance });
-  }, [hydrate, project, scenes, loras, creditBalance]);
+    hydrate({ project, scenes, loras, visualDna, creditBalance });
+  }, [hydrate, project, scenes, loras, visualDna, creditBalance]);
 
   useEffect(() => {
     if (preview || !hasBrowserSupabase()) return;

@@ -1,6 +1,6 @@
 import { requireEnv } from "@/lib/env";
 import { getPlatformSpec } from "@/lib/platforms";
-import type { PlatformPreset, VideoModel } from "@/lib/types";
+import type { PlatformPreset, SceneResolution, VideoModel } from "@/lib/types";
 import { submitFalJob } from "@/lib/ai-workers/fal";
 import { getVideoProvider } from "@/lib/ai-workers/provider";
 import { submitReplicateJob } from "@/lib/ai-workers/replicate";
@@ -12,6 +12,7 @@ export type WanSubmitInput = {
   platform: PlatformPreset;
   productImageUrl?: string | null;
   loraUrl?: string | null;
+  resolution?: SceneResolution;
   model: Extract<VideoModel, "wan-2.2-14b" | "wan-2.2-5b">;
 };
 
@@ -45,7 +46,7 @@ export async function submitWanVideo(input: WanSubmitInput): Promise<{
   const payload: Record<string, unknown> = {
     prompt: input.prompt,
     aspect_ratio: spec.wanAspect,
-    resolution: "720p",
+    resolution: input.resolution === "480p" ? "480p" : "720p",
     num_frames: framesForDuration(input.durationSec, fps),
     frames_per_second: fps,
   };

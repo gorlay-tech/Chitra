@@ -1,12 +1,15 @@
 import { z } from "zod";
 import { jsonError } from "@/lib/env";
 import { requireUser } from "@/lib/supabase/server";
-import { generateScene } from "@/lib/generation";
+import { generateScene, upgradeSceneToFinal } from "@/lib/generation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { SCENE_RESOLUTIONS } from "@/lib/types";
 
 const bodySchema = z.object({
   projectId: z.string().uuid(),
   sceneId: z.string().uuid().optional(),
+  resolution: z.enum(SCENE_RESOLUTIONS).optional(),
+  upgrade: z.boolean().optional(),
 });
 
 export async function POST(request: Request) {
@@ -16,13 +19,19 @@ export async function POST(request: Request) {
     const admin = createAdminClient();
 
     if (body.sceneId) {
-      const scene = await generateScene({ userId, sceneId: body.sceneId });
+      const scene = body.upgrade
+        ? await upgradeSceneToFinal({ userId, sceneId: body.sceneId })
+        : await generateScene({
+            userId,
+            sceneId: body.sceneId,
+            resolution: body.resolution,
+          });
       return Response.json({ scenes: [scene] });
     }
 
     const { data: scenes, error } = await admin
       .from("scenes")
-      .select("id")
+      .select("*")
       .eq("project_id", body.projectId)
       .eq("user_id", userId)
       .order("scene_index", { ascending: true });
@@ -33,7 +42,26 @@ export async function POST(request: Request) {
 
     const generated = [];
     for (const scene of scenes) {
-      generated.push(await generateScene({ userId, sceneId: scene.id }));
+      if (body.upgrade) {
+        const hasDraft = Boolean(scene.draft_video_url || scene.video_url);
+        const alreadyFinal =
+          scene.resolution === "1080p" &&
+          scene.video_url &&
+          scene.video_url !== scene.draft_video_url;
+        if (!hasDraft || alreadyFinal) continue;
+        generated.push(await upgradeSceneToFinal({ userId, sceneId: scene.id }));
+        continue;
+      }
+      generated.push(
+        await generateScene({
+          userId,
+          sceneId: scene.id,
+          resolution: body.resolution,
+        }),
+      );
+    }
+    if (body.upgrade && generated.length === 0) {
+      throw new Error("No 480p drafts are ready to upgrade");
     }
     return Response.json({ scenes: generated });
   } catch (error) {

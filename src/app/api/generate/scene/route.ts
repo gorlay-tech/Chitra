@@ -1,17 +1,26 @@
 import { z } from "zod";
 import { jsonError } from "@/lib/env";
 import { requireUser } from "@/lib/supabase/server";
-import { generateScene } from "@/lib/generation";
+import { generateScene, upgradeSceneToFinal } from "@/lib/generation";
+import { SCENE_RESOLUTIONS } from "@/lib/types";
 
 const bodySchema = z.object({
   sceneId: z.string().uuid(),
+  resolution: z.enum(SCENE_RESOLUTIONS).optional(),
+  upgrade: z.boolean().optional(),
 });
 
 export async function POST(request: Request) {
   try {
     const { userId } = await requireUser();
     const body = bodySchema.parse(await request.json());
-    const scene = await generateScene({ userId, sceneId: body.sceneId });
+    const scene = body.upgrade
+      ? await upgradeSceneToFinal({ userId, sceneId: body.sceneId })
+      : await generateScene({
+          userId,
+          sceneId: body.sceneId,
+          resolution: body.resolution,
+        });
     return Response.json({ scene });
   } catch (error) {
     if (error instanceof z.ZodError) {

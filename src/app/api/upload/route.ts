@@ -1,10 +1,9 @@
 import { jsonError } from "@/lib/env";
 import { requireUser } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
 
 export async function POST(request: Request) {
   try {
-    const { userId } = await requireUser();
+    const { supabase, userId } = await requireUser();
     const form = await request.formData();
     const file = form.get("file");
     const bucket = String(form.get("bucket") ?? "uploads");
@@ -18,14 +17,13 @@ export async function POST(request: Request) {
     const bytes = Buffer.from(await file.arrayBuffer());
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
     const objectPath = `${userId}/${Date.now()}-${safeName}`;
-    const admin = createAdminClient();
-    const { error } = await admin.storage.from(bucket).upload(objectPath, bytes, {
+    const { error } = await supabase.storage.from(bucket).upload(objectPath, bytes, {
       contentType: file.type || "application/octet-stream",
       upsert: true,
     });
     if (error) throw new Error(error.message);
 
-    const { data, error: signedError } = await admin.storage
+    const { data, error: signedError } = await supabase.storage
       .from(bucket)
       .createSignedUrl(objectPath, 60 * 60 * 24 * 7);
     if (signedError || !data?.signedUrl) {

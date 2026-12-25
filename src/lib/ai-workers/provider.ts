@@ -1,4 +1,4 @@
-import { optionalEnv } from "@/lib/env";
+import { optionalEnv, requireEnv } from "@/lib/env";
 
 export type WorkerProvider = "fal" | "replicate" | "runpod";
 
@@ -8,6 +8,20 @@ export function getVideoProvider(): WorkerProvider {
     return value;
   }
   throw new Error(`Unsupported VIDEO_PROVIDER: ${value}`);
+}
+
+export function requireVideoProviderConfig(): WorkerProvider {
+  const provider = getVideoProvider();
+  if (provider === "fal") {
+    requireEnv(["FAL_KEY"]);
+    return provider;
+  }
+  if (provider === "replicate") {
+    requireEnv(["REPLICATE_API_TOKEN"]);
+    return provider;
+  }
+  requireEnv(["RUNPOD_API_KEY"]);
+  return provider;
 }
 
 export function webhookUrl(path: string): string {

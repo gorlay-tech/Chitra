@@ -36,8 +36,17 @@ export async function POST(request: Request) {
       .select("*")
       .eq("id", body.projectId)
       .single();
+    const { data: profile } = await admin
+      .from("profiles")
+      .select("credit_balance")
+      .eq("id", userId)
+      .maybeSingle();
 
-    return Response.json({ project, scenes: scenes ?? [] });
+    return Response.json({
+      project,
+      scenes: scenes ?? [],
+      creditBalance: Number(profile?.credit_balance ?? 0),
+    });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return Response.json({ error: error.message }, { status: 400 });

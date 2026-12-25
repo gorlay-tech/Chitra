@@ -1,5 +1,11 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { creditsForDuration, deductCredits } from "@/lib/credits";
+import {
+  addCredits,
+  creditsForDuration,
+  deductCredits,
+  upgradeCreditsForDuration,
+} from "@/lib/credits";
+import { weaveDnaPrompt } from "@/lib/visual-dna";
 import { downloadToBuffer, uploadBuffer } from "@/lib/storage";
 import {
   extractAudioUrl,
@@ -14,9 +20,12 @@ import {
   mapFalStatus,
   mapReplicateStatus,
   mapRunPodStatus,
+  requireVideoProviderConfig,
   resolveTtsModel,
   submitLtxVideo,
   submitMmaudio,
+  submitSeedanceReferenceVideo,
+  submitVideoUpscale,
   submitVoiceover,
   submitWanVideo,
   submitWhisper,
@@ -26,8 +35,10 @@ import type {
   JobStatus,
   PlatformPreset,
   Scene,
+  SceneResolution,
   TtsModel,
   VideoModel,
+  VisualDnaAsset,
 } from "@/lib/types";
 
 function asScene(row: Record<string, unknown>): Scene {
@@ -37,7 +48,25 @@ function asScene(row: Record<string, unknown>): Scene {
     trim_start_sec: Number(row.trim_start_sec ?? 0),
     trim_end_sec: row.trim_end_sec == null ? null : Number(row.trim_end_sec),
     caption_words: Array.isArray(row.caption_words) ? (row.caption_words as Scene["caption_words"]) : [],
+    character_ids: Array.isArray(row.character_ids) ? (row.character_ids as string[]) : [],
+    location_id: typeof row.location_id === "string" ? row.location_id : null,
+    resolution: row.resolution === "1080p" ? "1080p" : "480p",
+    draft_video_url: typeof row.draft_video_url === "string" ? row.draft_video_url : null,
   };
+}
+
+function asDna(row: Record<string, unknown>): VisualDnaAsset {
+  return row as unknown as VisualDnaAsset;
+}
+
+function sceneResolution(
+  requested: SceneResolution | undefined,
+  scene: Scene,
+  projectDefault: unknown,
+): SceneResolution {
+  if (requested === "1080p" || requested === "480p") return requested;
+  if (scene.resolution === "1080p" || scene.resolution === "480p") return scene.resolution;
+  return projectDefault === "1080p" ? "1080p" : "480p";
 }
 
 async function insertJob(job: {
@@ -72,6 +101,7 @@ async function insertJob(job: {
 export async function generateScene(options: {
   userId: string;
   sceneId: string;
+  resolution?: SceneResolution;
 }): Promise<Scene> {
   const admin = createAdminClient();
   const { data: sceneRow, error: sceneError } = await admin
@@ -106,66 +136,185 @@ export async function generateScene(options: {
     }
   }
 
-  const amount = creditsForDuration(scene.duration_sec);
+  requireVideoProviderConfig();
+
+  const { data: dnaRows } = await admin
+    .from("visual_dna_assets")
+    .select("*")
+    .eq("project_id", scene.project_id)
+    .eq("user_id", options.userId);
+  const dnaAssets = ((dnaRows ?? []) as Record<string, unknown>[]).map(asDna);
+  const assignedDna = dnaAssets.filter(
+    (asset) => scene.character_ids.includes(asset.id) || asset.id === scene.location_id,
+  );
+  const sceneDna =
+    assignedDna.length > 0
+      ? assignedDna
+      : dnaAssets.filter((asset) => Boolean(asset.reference_image_url));
+  const referenceImages = [
+    ...sceneDna.map((asset) => asset.reference_image_url),
+    project.product_image_url,
+  ].filter((url): url is string => Boolean(url));
+  const prompt = weaveDnaPrompt(scene.prompt, sceneDna.length > 0 ? sceneDna : dnaAssets);
+  const resolution = sceneResolution(options.resolution, scene, project.default_resolution);
+
+  const amount = creditsForDuration(scene.duration_sec, resolution);
   await deductCredits(
     options.userId,
     amount,
-    `Scene ${scene.scene_index + 1} video generation (${scene.duration_sec}s)`,
+    `Scene ${scene.scene_index + 1} ${resolution} video generation (${scene.duration_sec}s)`,
   );
 
-  const videoModel = (scene.video_model || project.video_model) as VideoModel;
-  const submitted =
-    videoModel === "ltx-2.5"
-      ? await submitLtxVideo({
-          prompt: scene.prompt,
-          durationSec: scene.duration_sec,
-          platform: project.platform_preset as PlatformPreset,
-          cameraMotion: scene.camera_motion,
-          productImageUrl: project.product_image_url,
-        })
-      : await submitWanVideo({
-          prompt: scene.prompt,
-          durationSec: scene.duration_sec,
-          platform: project.platform_preset as PlatformPreset,
-          productImageUrl: project.product_image_url,
-          loraUrl,
-          model: videoModel === "wan-2.2-5b" ? "wan-2.2-5b" : "wan-2.2-14b",
-        });
+  try {
+    const videoModel = (scene.video_model || project.video_model) as VideoModel;
+    const submitted =
+      referenceImages.length > 0
+        ? await submitSeedanceReferenceVideo({
+            prompt,
+            durationSec: scene.duration_sec,
+            platform: project.platform_preset as PlatformPreset,
+            resolution,
+            imageUrls: referenceImages,
+          })
+        : videoModel === "ltx-2.5"
+          ? await submitLtxVideo({
+              prompt,
+              durationSec: scene.duration_sec,
+              platform: project.platform_preset as PlatformPreset,
+              cameraMotion: scene.camera_motion,
+              productImageUrl: project.product_image_url,
+              resolution,
+            })
+          : await submitWanVideo({
+              prompt,
+              durationSec: scene.duration_sec,
+              platform: project.platform_preset as PlatformPreset,
+              productImageUrl: referenceImages[0] ?? project.product_image_url,
+              loraUrl,
+              resolution,
+              model: videoModel === "wan-2.2-5b" ? "wan-2.2-5b" : "wan-2.2-14b",
+            });
 
-  await insertJob({
-    userId: options.userId,
-    projectId: scene.project_id,
-    sceneId: scene.id,
-    kind: "video",
-    provider: submitted.provider,
-    modelId: submitted.modelId,
-    providerJobId: submitted.requestId,
-  });
+    await insertJob({
+      userId: options.userId,
+      projectId: scene.project_id,
+      sceneId: scene.id,
+      kind: "video",
+      provider: submitted.provider,
+      modelId: submitted.modelId,
+      providerJobId: submitted.requestId,
+      payload: { resolution, upgrade: false },
+    });
 
-  const { data: updated, error: updateError } = await admin
+    const { data: updated, error: updateError } = await admin
+      .from("scenes")
+      .update({
+        status: "queued",
+        video_status: "queued",
+        sfx_status: scene.audio_url ? scene.sfx_status : "queued",
+        voiceover_status: scene.voiceover_url ? scene.voiceover_status : "queued",
+        caption_status: scene.caption_words.length > 0 ? scene.caption_status : "queued",
+        resolution,
+        error_message: null,
+      })
+      .eq("id", scene.id)
+      .select("*")
+      .single();
+
+    if (updateError || !updated) {
+      throw new Error(updateError?.message ?? "Failed to update scene");
+    }
+
+    await admin
+      .from("projects")
+      .update({ status: "processing", error_message: null, default_resolution: resolution })
+      .eq("id", scene.project_id);
+
+    return asScene(updated);
+  } catch (error) {
+    await addCredits(
+      options.userId,
+      amount,
+      `Refund scene ${scene.scene_index + 1}: video job did not start`,
+    );
+    throw error;
+  }
+}
+
+export async function upgradeSceneToFinal(options: {
+  userId: string;
+  sceneId: string;
+}): Promise<Scene> {
+  const admin = createAdminClient();
+  const { data: sceneRow, error: sceneError } = await admin
     .from("scenes")
-    .update({
-      status: "queued",
-      video_status: "queued",
-      sfx_status: "queued",
-      voiceover_status: "queued",
-      caption_status: "queued",
-      error_message: null,
-    })
-    .eq("id", scene.id)
     .select("*")
+    .eq("id", options.sceneId)
+    .eq("user_id", options.userId)
     .single();
-
-  if (updateError || !updated) {
-    throw new Error(updateError?.message ?? "Failed to update scene");
+  if (sceneError || !sceneRow) {
+    throw new Error(sceneError?.message ?? "Scene not found");
+  }
+  const scene = asScene(sceneRow);
+  const sourceUrl = scene.draft_video_url ?? scene.video_url;
+  if (!sourceUrl) {
+    throw new Error("Generate a 480p draft before upgrading to 1080p");
+  }
+  if (scene.resolution === "1080p" && scene.video_url && scene.video_url !== scene.draft_video_url) {
+    return scene;
   }
 
-  await admin
-    .from("projects")
-    .update({ status: "processing", error_message: null })
-    .eq("id", scene.project_id);
+  requireVideoProviderConfig();
+  const amount = upgradeCreditsForDuration(scene.duration_sec);
+  if (amount > 0) {
+    await deductCredits(
+      options.userId,
+      amount,
+      `Scene ${scene.scene_index + 1} upgrade to 1080p (${scene.duration_sec}s)`,
+    );
+  }
 
-  return asScene(updated);
+  try {
+    const submitted = await submitVideoUpscale({ videoUrl: sourceUrl });
+    await insertJob({
+      userId: options.userId,
+      projectId: scene.project_id,
+      sceneId: scene.id,
+      kind: "video",
+      provider: submitted.provider,
+      modelId: submitted.modelId,
+      providerJobId: submitted.requestId,
+      payload: { resolution: "1080p", upgrade: true },
+    });
+    const { data: updated, error: updateError } = await admin
+      .from("scenes")
+      .update({
+        status: "processing",
+        video_status: "queued",
+        draft_video_url: scene.draft_video_url ?? sourceUrl,
+        error_message: null,
+      })
+      .eq("id", scene.id)
+      .select("*")
+      .single();
+    if (updateError || !updated) {
+      throw new Error(updateError?.message ?? "Failed to queue 1080p upgrade");
+    }
+    await admin
+      .from("projects")
+      .update({ status: "processing", error_message: null })
+      .eq("id", scene.project_id);
+    return asScene(updated);
+  } catch (error) {
+    if (amount > 0) {
+      await addCredits(
+        options.userId,
+        amount,
+        `Refund scene ${scene.scene_index + 1}: 1080p upgrade did not start`,
+      );
+    }
+    throw error;
+  }
 }
 
 async function persistRemoteFile(options: {
@@ -215,11 +364,24 @@ async function refreshSceneStatus(sceneId: string) {
   }
 }
 
-async function startFollowupJobs(scene: Scene, ttsModel: TtsModel) {
+async function loadSceneVoice(scene: Scene): Promise<string | undefined> {
+  if (scene.character_ids.length === 0) return undefined;
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from("visual_dna_assets")
+    .select("voice_id")
+    .in("id", scene.character_ids)
+    .eq("type", "character")
+    .limit(1)
+    .maybeSingle();
+  return data?.voice_id ?? undefined;
+}
+
+async function startFollowupJobs(scene: Scene, ttsModel: TtsModel, voiceId?: string) {
   const admin = createAdminClient();
   if (scene.video_url && scene.sfx_status === "queued") {
     const sfx = await submitMmaudio({
-      videoUrl: scene.video_url,
+      videoUrl: scene.draft_video_url ?? scene.video_url,
       prompt: scene.sfx_cue || "natural product ambience and subtle foley",
     });
     await insertJob({
@@ -238,6 +400,7 @@ async function startFollowupJobs(scene: Scene, ttsModel: TtsModel) {
     const voice = await submitVoiceover({
       text: scene.voiceover_script,
       model: ttsModel,
+      voice: voiceId,
     });
     await insertJob({
       userId: scene.user_id,
@@ -344,19 +507,60 @@ export async function completeGenerationJob(options: {
   }
 
   if (job.kind === "video" && resultUrl) {
-    await admin
-      .from("scenes")
-      .update({ video_url: resultUrl, video_status: "completed" })
-      .eq("id", job.scene_id);
+    const upgrade = Boolean(job.payload?.upgrade);
+    const resolution = job.payload?.resolution === "1080p" ? "1080p" : "480p";
+    const needsUpscale =
+      !upgrade &&
+      resolution === "1080p" &&
+      job.model_id !== "bytedance/seedance-2.0/reference-to-video" &&
+      job.model_id !== "lightricks/ltx-2.5/text-to-video/pro" &&
+      job.model_id !== "lightricks/ltx-2.5/image-to-video/pro";
 
-    const { data: sceneRow } = await admin.from("scenes").select("*").eq("id", job.scene_id).single();
-    const { data: project } = await admin
-      .from("projects")
-      .select("tts_model")
-      .eq("id", job.project_id)
-      .single();
-    if (sceneRow) {
-      await startFollowupJobs(asScene(sceneRow), resolveTtsModel(project?.tts_model));
+    if (needsUpscale) {
+      const submitted = await submitVideoUpscale({ videoUrl: resultUrl });
+      await insertJob({
+        userId: job.user_id,
+        projectId: job.project_id,
+        sceneId: job.scene_id,
+        kind: "video",
+        provider: submitted.provider,
+        modelId: submitted.modelId,
+        providerJobId: submitted.requestId,
+        payload: { resolution: "1080p", upgrade: true },
+      });
+      await admin
+        .from("scenes")
+        .update({
+          draft_video_url: resultUrl,
+          video_url: resultUrl,
+          video_status: "queued",
+          status: "processing",
+        })
+        .eq("id", job.scene_id);
+    } else {
+      const patch: Record<string, unknown> = {
+        video_url: resultUrl,
+        video_status: "completed",
+        resolution: upgrade ? "1080p" : resolution,
+      };
+      if (!upgrade && resolution === "480p") {
+        patch.draft_video_url = resultUrl;
+      }
+      await admin.from("scenes").update(patch).eq("id", job.scene_id);
+
+      if (!upgrade) {
+        const { data: sceneRow } = await admin.from("scenes").select("*").eq("id", job.scene_id).single();
+        const { data: project } = await admin
+          .from("projects")
+          .select("tts_model")
+          .eq("id", job.project_id)
+          .single();
+        if (sceneRow) {
+          const scene = asScene(sceneRow);
+          const voiceAsset = await loadSceneVoice(scene);
+          await startFollowupJobs(scene, resolveTtsModel(project?.tts_model), voiceAsset);
+        }
+      }
     }
   }
 
